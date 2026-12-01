@@ -72,16 +72,41 @@ const rewriteRefs = (schema: Json): Json =>
   JSON.parse(JSON.stringify(schema).replace(/#\/components\/schemas\//g, '#/$defs/'));
 const DEFS = rewriteRefs(contract.components.schemas);
 
+/**
+ * A copy of a schema in which properties marked `x-status: planned` are optional. The
+ * backend is checked against this, so the contract can describe fields the backend hasn't
+ * added yet without failing its tests. If the backend does send a planned field, it must
+ * still match.
+ */
+function withPlannedOptional(schema: Json): Json {
+  if (Array.isArray(schema)) return schema.map(withPlannedOptional);
+  if (!schema || typeof schema !== 'object') return schema;
+  const out: Json = {};
+  for (const [key, value] of Object.entries(schema)) out[key] = withPlannedOptional(value);
+  if (out.properties && Array.isArray(out.required)) {
+    out.required = out.required.filter((name: string) => out.properties[name]?.['x-status'] !== 'planned');
+  }
+  return out;
+}
+
+const DEFS_IMPLEMENTED = withPlannedOptional(DEFS);
+
 export const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
-const compiled = new Map<object, ValidateFunction>();
+const compiled = { full: new Map<object, ValidateFunction>(), implemented: new Map<object, ValidateFunction>() };
 
-/** A validator for any schema object from the contract. */
-export function validatorFor(schema: Json): ValidateFunction {
-  let validate = compiled.get(schema);
+/**
+ * A validator for any schema object from the contract. With `implementedOnly`, properties
+ * marked `x-status: planned` are optional (see withPlannedOptional).
+ */
+export function validatorFor(schema: Json, { implementedOnly = false } = {}): ValidateFunction {
+  const cache = implementedOnly ? compiled.implemented : compiled.full;
+  let validate = cache.get(schema);
   if (!validate) {
-    validate = ajv.compile({ ...rewriteRefs(schema), $defs: DEFS });
-    compiled.set(schema, validate);
+    validate = implementedOnly
+      ? ajv.compile({ ...withPlannedOptional(rewriteRefs(schema)), $defs: DEFS_IMPLEMENTED })
+      : ajv.compile({ ...rewriteRefs(schema), $defs: DEFS });
+    cache.set(schema, validate);
   }
   return validate;
 }

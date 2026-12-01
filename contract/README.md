@@ -5,7 +5,10 @@ request the client makes, and every response the backend can give. Both sides bu
 it at the same time. The client doesn't wait for backend endpoints, and the backend doesn't
 guess what the client needs.
 
-It documents the API as of the MVP merge ([Copetim1/DJLagway#7](https://github.com/Copetim1/DJLagway/pull/7)) and is version `1.0.0`.
+It is version `2.0.0`. Version `1.0.0` documented the API as of the MVP merge
+([Copetim1/DJLagway#7](https://github.com/Copetim1/DJLagway/pull/7)). `2.0.0` adds session
+recordings, library curation and journal entries that outlive their tracks. All of that is
+marked planned until the backend builds it; see [Changes in 2.0.0](#changes-in-200).
 
 | File | What it is |
 | --- | --- |
@@ -45,14 +48,28 @@ https://editor.swagger.io (paste the file in).
        ...
    ```
 
+   Mark new fields on existing schemas the same way. The backend tests treat a planned
+   field as optional, so `main` stays green before the backend sends it. The mock and the
+   generated client types treat it as required, so the UI is built against the final shape:
+
+   ```yaml
+   Track:
+     required: [id, title, createdAt]
+     properties:
+       createdAt:
+         x-status: planned
+         $ref: '#/components/schemas/Timestamp'
+   ```
+
    Give every response an `example`. The mock serves it and the tests check it.
 
 2. **Build both sides at once.**
    - UI: `npm run dev:mock` runs the client against the mock, which already serves the
      planned operations. Add the calls to `client/src/api.ts` using the generated types.
    - Backend: implement until `npm test` passes. The contract tests fail if a planned route
-     exists on the server, so remove `x-status: planned` once it's built, and add the new
-     operation to `tests/contract.test.ts` so its responses are checked.
+     exists on the server, so remove `x-status: planned` from operations and fields once
+     they're built. Then the tests require them. Add new operations to
+     `tests/contract.test.ts` so their responses are checked.
 
 3. **Switch the UI to the real backend.** `npm run dev`. If something breaks here, the contract
    was wrong or one side doesn't follow it. Fix the contract first, then the code.
@@ -62,8 +79,32 @@ https://editor.swagger.io (paste the file in).
 - **Additive** (a new optional request field, a new response field, a new operation): bump
   the minor version, e.g. `1.0.0` → `1.1.0`. Old clients keep working.
 - **Breaking** (removing or renaming a field, making a field required, changing a type or
-  status code): bump the major version, and land the client and backend changes in the same
-  PR so `main` always matches the contract.
+  status code): bump the major version. Merge the contract PR first. Then build the client
+  and backend on their own branches and merge those PRs back to back, so `main` never runs
+  a client and backend on different major versions for long.
+
+## Changes in 2.0.0
+
+All planned: the 1.x backend doesn't do these yet.
+
+- **Tracks** gain `createdAt`, `source` (`Starter`, `Upload` or `Recording`) and `inLibrary`.
+  `GET /tracks` also returns your recordings, including ones not in your library. Show
+  `inLibrary` tracks on the Library page and in deck pickers.
+- **`POST /tracks/recording`** uploads a mix session's recording (WebM/Ogg/M4A/WAV, 50 MB
+  max). Log the session first, then send its `mixSessionId`. Recordings start out of the
+  library.
+- **`PATCH /tracks/{id}`** renames a track (`{ title }`) or adds it to or removes it from the
+  library (`{ inLibrary }`).
+- **Deleting a track keeps the journal entries that used it.** Their `trackAId`/`trackBId`
+  become null, `trackA`/`trackB` become null, and they still show `trackATitle`/`trackBTitle`,
+  saved when the mix was logged. Deleting a recording sets its session's `recordingId` to null.
+  (In 1.x, deleting a track deleted those journal entries.)
+- **`DELETE /mix-sessions/{id}`** deletes a journal entry and its recording, even if the
+  recording was added to the library.
+- **`MixSession`** gains `trackATitle`, `trackBTitle` and `recordingId`, and
+  `GET /mix-sessions` adds the full `recording` track.
+- **`UserSettings`** gains `recordSessions` (default true). Beginners may change it.
+- **Settings stay `PUT /settings`**, a partial update, as in 1.x.
 
 ## The mock server
 

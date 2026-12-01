@@ -128,9 +128,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Starter tracks plus your uploads
-         * @description One list, sorted by title A to Z. Tell the two kinds apart with `ownerId`: null for
-         *     starter tracks, your user id for uploads. Never includes other users' tracks.
+         * Starter tracks plus your uploads and recordings
+         * @description One list, sorted by title A to Z. Never includes other users' tracks.
+         *
+         *     Includes tracks that aren't in your library (`inLibrary: false`), such as recordings
+         *     you haven't added. The client decides where to show them: the Library page and deck
+         *     pickers show `inLibrary` tracks, and the journal shows recordings.
          */
         get: operations["listTracks"];
         put?: never;
@@ -193,11 +196,51 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete one of your uploads
-         * @description Also deletes the audio file and every mix session that used the track, so the
-         *     client should warn the user and refresh the journal afterwards.
+         * Delete one of your uploads or recordings
+         * @description Also deletes the audio file.
+         *
+         *     **Planned for 2.0.0:** journal entries that used the track are kept. Their `trackAId`
+         *     or `trackBId` becomes null and they still show `trackATitle`/`trackBTitle`. Deleting
+         *     a recording sets its session's `recordingId` to null. (The 1.x backend deletes those
+         *     journal entries instead.)
          */
         delete: operations["deleteTrack"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a track, or add it to or remove it from your library
+         * @description Any of your own tracks: uploads and recordings. Send `title`, `inLibrary` or both.
+         *     Unknown fields are ignored. Renaming doesn't change journal entries, which keep the
+         *     title from when the mix was logged.
+         */
+        patch: operations["updateTrack"];
+        trace?: never;
+    };
+    "/tracks/recording": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload a mix session's recording
+         * @description Log the session first (`POST /mix-sessions`), then upload its recording with the
+         *     returned id. Each session has at most one recording.
+         *
+         *     The recording becomes one of your tracks with `source: Recording` and
+         *     `inLibrary: false`. It shows in the journal entry; `PATCH /tracks/{id}` with
+         *     `inLibrary: true` adds it to the library. The title defaults to
+         *     `Mix: <track A title> × <track B title>` and the artist to your username.
+         *
+         *     WebM or Ogg (Opus, what `MediaRecorder` produces), MP4/M4A or WAV, 50 MB at most.
+         *     `MediaRecorder` WebM files often don't record their length, so send `duration` too.
+         *     The server uses the file's own length when it can read it.
+         */
+        post: operations["uploadRecording"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -212,18 +255,50 @@ export interface paths {
         };
         /**
          * Your mix journal
-         * @description Your sessions only, newest `startedAt` first, each with a summary of both tracks.
+         * @description Your sessions only, newest `startedAt` first. Each includes a summary of both tracks
+         *     (null once a track has been deleted; show `trackATitle`/`trackBTitle` then) and its
+         *     recording, if there is one.
          */
         get: operations["listMixSessions"];
         put?: never;
         /**
          * Log a mix session
-         * @description Both tracks must be starter tracks or your own uploads. They may be the same track.
-         *     Beginners may only log `lowpass` (or no effect). The client sends this with
-         *     `keepalive` when the tab closes, so it must stay a small JSON request.
+         * @description Both tracks must be starter tracks or your own tracks. They may be the same track.
+         *     The server saves both titles with the session, so the journal can still label it
+         *     after a track is deleted. Beginners may only log `lowpass` (or no effect). The client
+         *     sends this with `keepalive` when the tab closes, so it must stay a small JSON request.
+         *     Upload a recording afterwards with `POST /tracks/recording`.
          */
         post: operations["createMixSession"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mix-sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description A mix session id.
+                 * @example 9d8c7b6a-5f4e-4d3c-2b1a-0f9e8d7c6b5a
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a journal entry and its recording
+         * @description Deletes the session and, if it has one, its recording track and audio file. This
+         *     happens even if the recording was added to the library. The tracks that were mixed
+         *     are not touched.
+         */
+        delete: operations["deleteMixSession"];
         options?: never;
         head?: never;
         patch?: never;
@@ -246,7 +321,8 @@ export interface paths {
          * @description A partial update despite the verb: send only the fields to change. Unknown fields
          *     are ignored, and `{}` changes nothing. Returns every setting after the change.
          *
-         *     Beginners may only send `preferredEffect: "lowpass"`. Anything else is a 403.
+         *     Beginners may only send `preferredEffect: "lowpass"` and `recordSessions`. Anything
+         *     else is a 403.
          */
         put: operations["updateSettings"];
         post?: never;
@@ -355,8 +431,14 @@ export interface components {
             /** @description A new JWT carrying the new role. Replace the stored token with it. */
             token: string;
         };
+        /**
+         * @description Where a track came from. `Starter`: the shared starter library. `Upload`: a file you
+         *     uploaded. `Recording`: a recording of one of your mix sessions.
+         * @enum {string}
+         */
+        TrackSource: "Starter" | "Upload" | "Recording";
         Track: {
-            /** @description A UUID for uploads; a fixed slug such as `starter-clarity` for starter tracks. Never changes. */
+            /** @description A UUID for uploads and recordings; a fixed slug such as `starter-clarity` for starter tracks. Never changes. */
             id: string;
             title: string;
             artist: string;
@@ -372,6 +454,34 @@ export interface components {
             artworkUrl: string | null;
             /** @description Null for starter tracks (read-only, shared by everyone); otherwise the uploader's user id. */
             ownerId: string | null;
+            /** @description When the track was uploaded or recorded. For starter tracks, when they were added to the server. */
+            createdAt: components["schemas"]["Timestamp"];
+            source: components["schemas"]["TrackSource"];
+            /**
+             * @description Whether the Library page and deck pickers show it. Always true for starter tracks
+             *     and true by default for uploads. Recordings start as false. Change it with
+             *     `PATCH /tracks/{id}`.
+             */
+            inLibrary: boolean;
+        };
+        /** @description Send `title`, `inLibrary` or both. */
+        TrackUpdate: {
+            /** @description Trimmed. Must not be blank. */
+            title?: string;
+            inLibrary?: boolean;
+        };
+        RecordingUploadForm: {
+            /** @description The recording, 50 MB at most. The name must end in `.webm`, `.ogg`, `.m4a`, `.mp4` or `.wav`. */
+            file: string;
+            /**
+             * Format: uuid
+             * @description One of your mix sessions that has no recording yet.
+             */
+            mixSessionId: string;
+            /** @description Length in whole seconds. Used when the file doesn't record its own length. */
+            duration?: number;
+            /** @description Defaults to `Mix: <track A title> × <track B title>`. */
+            title?: string;
         };
         TrackUploadForm: {
             /** @description One MP3 or WAV, 20 MB at most. The name must end in `.mp3` or `.wav`. */
@@ -382,9 +492,9 @@ export interface components {
             artist?: string;
         };
         MixSessionCreate: {
-            /** @description A starter track or one of your uploads. */
+            /** @description A starter track or one of your own tracks. */
             trackAId: string;
-            /** @description A starter track or one of your uploads. May equal `trackAId`. */
+            /** @description A starter track or one of your own tracks. May equal `trackAId`. */
             trackBId: string;
             effectUsed?: components["schemas"]["Effect"];
             /** @description Defaults to when the server receives the request. */
@@ -397,8 +507,16 @@ export interface components {
             id: string;
             /** Format: uuid */
             userId: string;
-            trackAId: string;
-            trackBId: string;
+            /** @description Null once the track has been deleted. */
+            trackAId: string | null;
+            /** @description Null once the track has been deleted. */
+            trackBId: string | null;
+            /** @description Track A's title when the session was logged. Kept after the track is renamed or deleted. */
+            trackATitle: string;
+            /** @description Track B's title when the session was logged. Kept after the track is renamed or deleted. */
+            trackBTitle: string;
+            /** @description The recording's track id, or null if the session wasn't recorded or the recording was deleted. */
+            recordingId: string | null;
             startedAt: components["schemas"]["Timestamp"];
             /** @description Always set for sessions logged through this API. */
             endedAt: components["schemas"]["Timestamp"] | null;
@@ -412,8 +530,12 @@ export interface components {
             artworkUrl: string | null;
         };
         MixSessionWithTracks: components["schemas"]["MixSession"] & {
-            trackA: components["schemas"]["MixSessionTrack"];
-            trackB: components["schemas"]["MixSessionTrack"];
+            /** @description The track as it is now. Null once deleted. */
+            trackA: components["schemas"]["MixSessionTrack"] | null;
+            /** @description The track as it is now. Null once deleted. */
+            trackB: components["schemas"]["MixSessionTrack"] | null;
+            /** @description The session's recording, or null. */
+            recording: components["schemas"]["Track"] | null;
         };
         UserSettings: {
             /** Format: uuid */
@@ -427,6 +549,8 @@ export interface components {
             mirrored: boolean;
             /** @description Hand-tracking smoothing, 0 (raw) to 1 (heaviest). Default 0.5. */
             smoothing: number;
+            /** @description Record each mix and attach it to its journal entry. Default true. Beginners may change it. */
+            recordSessions: boolean;
         };
         /** @description Any subset of the settings. Unknown fields are ignored. */
         UserSettingsUpdate: {
@@ -435,6 +559,7 @@ export interface components {
             swapHands?: boolean;
             mirrored?: boolean;
             smoothing?: number;
+            recordSessions?: boolean;
         };
     };
     responses: {
@@ -489,6 +614,32 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description Either the token is invalid or expired (log out), or the track is a starter track,
+         *     which nobody can change or delete.
+         */
+        InvalidTokenOrStarter: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description No such mix session, or it belongs to another user. */
+        MixSessionNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "error": "Mix session not found"
+                 *     }
+                 */
                 "application/json": components["schemas"]["Error"];
             };
         };
@@ -587,7 +738,8 @@ export interface components {
                  *       "gestureSensitivity": 1,
                  *       "swapHands": false,
                  *       "mirrored": true,
-                 *       "smoothing": 0.5
+                 *       "smoothing": 0.5,
+                 *       "recordSessions": true
                  *     }
                  */
                 "application/json": components["schemas"]["UserSettings"];
@@ -610,6 +762,9 @@ export interface components {
             content: {
                 "audio/mpeg": string;
                 "audio/wav": string;
+                "audio/webm": string;
+                "audio/ogg": string;
+                "audio/mp4": string;
             };
         };
     };
@@ -875,7 +1030,10 @@ export interface operations {
                      *         "duration": 105,
                      *         "fileUrl": "/starter-tracks/Mr%20Smith%20-%20Clarity.mp3",
                      *         "artworkUrl": null,
-                     *         "ownerId": null
+                     *         "ownerId": null,
+                     *         "createdAt": "2026-11-01T00:00:00.000Z",
+                     *         "source": "Starter",
+                     *         "inLibrary": true
                      *       }
                      *     ]
                      */
@@ -894,7 +1052,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Every track you can load onto a deck. */
+            /** @description Every track that is yours or a starter track. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -910,7 +1068,10 @@ export interface operations {
                      *         "duration": 105,
                      *         "fileUrl": "/starter-tracks/Mr%20Smith%20-%20Clarity.mp3",
                      *         "artworkUrl": null,
-                     *         "ownerId": null
+                     *         "ownerId": null,
+                     *         "createdAt": "2026-11-01T00:00:00.000Z",
+                     *         "source": "Starter",
+                     *         "inLibrary": true
                      *       },
                      *       {
                      *         "id": "0c6f4a52-1d3b-4f8e-9a7c-5e2d1b0a9f8e",
@@ -920,7 +1081,23 @@ export interface operations {
                      *         "duration": 212,
                      *         "fileUrl": "/uploads/0c6f4a52-1d3b-4f8e-9a7c-5e2d1b0a9f8e.mp3",
                      *         "artworkUrl": null,
-                     *         "ownerId": "2b7c1f0e-8a4d-4e7a-9c1b-3f5d6e7a8b9c"
+                     *         "ownerId": "2b7c1f0e-8a4d-4e7a-9c1b-3f5d6e7a8b9c",
+                     *         "createdAt": "2026-11-28T20:15:00.000Z",
+                     *         "source": "Upload",
+                     *         "inLibrary": true
+                     *       },
+                     *       {
+                     *         "id": "5e1d9c3b-7a2f-4b6e-8d0c-1f2a3b4c5d6e",
+                     *         "title": "Mix: Clarity × Late Night Edit",
+                     *         "artist": "dj_lagway",
+                     *         "album": null,
+                     *         "duration": 336,
+                     *         "fileUrl": "/uploads/5e1d9c3b-7a2f-4b6e-8d0c-1f2a3b4c5d6e.webm",
+                     *         "artworkUrl": null,
+                     *         "ownerId": "2b7c1f0e-8a4d-4e7a-9c1b-3f5d6e7a8b9c",
+                     *         "createdAt": "2026-11-30T18:09:42.000Z",
+                     *         "source": "Recording",
+                     *         "inLibrary": false
                      *       }
                      *     ]
                      */
@@ -1019,19 +1196,129 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthorized"];
-            /**
-             * @description Either the token is invalid (see `InvalidToken`), or the track is a starter track,
-             *     which nobody can delete.
-             */
-            403: {
+            403: components["responses"]["InvalidTokenOrStarter"];
+            404: components["responses"]["TrackNotFound"];
+            500: components["responses"]["ServerError"];
+        };
+    };
+    updateTrack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description A track id. Uploads have UUIDs; starter tracks have fixed slugs like `starter-clarity`.
+                 * @example starter-clarity
+                 */
+                id: components["parameters"]["TrackId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackUpdate"];
+            };
+        };
+        responses: {
+            /** @description The track after the change. */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["Track"];
+                };
+            };
+            /** @description Neither `title` nor `inLibrary` sent, a blank title, or a wrong type. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "Send a title or inLibrary"
+                     *     }
+                     */
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["InvalidTokenOrStarter"];
             404: components["responses"]["TrackNotFound"];
+            500: components["responses"]["ServerError"];
+        };
+    };
+    uploadRecording: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["RecordingUploadForm"];
+            };
+        };
+        responses: {
+            /** @description Uploaded, and attached to the mix session. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Track"];
+                };
+            };
+            /**
+             * @description No file, no `mixSessionId`, a file type that isn't allowed, or a file whose length
+             *     can't be read when no `duration` was sent.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "Upload a WebM, Ogg, M4A or WAV recording in the \"file\" field"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["InvalidToken"];
+            404: components["responses"]["MixSessionNotFound"];
+            /** @description That mix session already has a recording. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "This mix session already has a recording"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The file is over 50 MB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "Recording must be 50MB or smaller"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             500: components["responses"]["ServerError"];
         };
     };
@@ -1057,9 +1344,12 @@ export interface operations {
                      *         "userId": "2b7c1f0e-8a4d-4e7a-9c1b-3f5d6e7a8b9c",
                      *         "trackAId": "starter-clarity",
                      *         "trackBId": "0c6f4a52-1d3b-4f8e-9a7c-5e2d1b0a9f8e",
+                     *         "trackATitle": "Clarity",
+                     *         "trackBTitle": "Late Night Edit",
                      *         "startedAt": "2026-11-30T18:04:05.000Z",
                      *         "endedAt": "2026-11-30T18:09:41.000Z",
                      *         "effectUsed": "lowpass",
+                     *         "recordingId": "5e1d9c3b-7a2f-4b6e-8d0c-1f2a3b4c5d6e",
                      *         "trackA": {
                      *           "title": "Clarity",
                      *           "artist": "Mr Smith",
@@ -1069,7 +1359,39 @@ export interface operations {
                      *           "title": "Late Night Edit",
                      *           "artist": "dj_lagway",
                      *           "artworkUrl": null
+                     *         },
+                     *         "recording": {
+                     *           "id": "5e1d9c3b-7a2f-4b6e-8d0c-1f2a3b4c5d6e",
+                     *           "title": "Mix: Clarity × Late Night Edit",
+                     *           "artist": "dj_lagway",
+                     *           "album": null,
+                     *           "duration": 336,
+                     *           "fileUrl": "/uploads/5e1d9c3b-7a2f-4b6e-8d0c-1f2a3b4c5d6e.webm",
+                     *           "artworkUrl": null,
+                     *           "ownerId": "2b7c1f0e-8a4d-4e7a-9c1b-3f5d6e7a8b9c",
+                     *           "createdAt": "2026-11-30T18:09:42.000Z",
+                     *           "source": "Recording",
+                     *           "inLibrary": false
                      *         }
+                     *       },
+                     *       {
+                     *         "id": "3a4b5c6d-7e8f-4a0b-9c2d-3e4f5a6b7c8d",
+                     *         "userId": "2b7c1f0e-8a4d-4e7a-9c1b-3f5d6e7a8b9c",
+                     *         "trackAId": "starter-clarity",
+                     *         "trackBId": null,
+                     *         "trackATitle": "Clarity",
+                     *         "trackBTitle": "A Deleted Upload",
+                     *         "startedAt": "2026-11-29T21:30:00.000Z",
+                     *         "endedAt": "2026-11-29T21:41:12.000Z",
+                     *         "effectUsed": "echo",
+                     *         "recordingId": null,
+                     *         "trackA": {
+                     *           "title": "Clarity",
+                     *           "artist": "Mr Smith",
+                     *           "artworkUrl": null
+                     *         },
+                     *         "trackB": null,
+                     *         "recording": null
                      *       }
                      *     ]
                      */
@@ -1115,9 +1437,12 @@ export interface operations {
                      *       "userId": "2b7c1f0e-8a4d-4e7a-9c1b-3f5d6e7a8b9c",
                      *       "trackAId": "starter-clarity",
                      *       "trackBId": "0c6f4a52-1d3b-4f8e-9a7c-5e2d1b0a9f8e",
+                     *       "trackATitle": "Clarity",
+                     *       "trackBTitle": "Late Night Edit",
                      *       "startedAt": "2026-11-30T18:04:05.000Z",
                      *       "endedAt": "2026-11-30T18:09:41.000Z",
-                     *       "effectUsed": "lowpass"
+                     *       "effectUsed": "lowpass",
+                     *       "recordingId": null
                      *     }
                      */
                     "application/json": components["schemas"]["MixSession"];
@@ -1126,6 +1451,34 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["InvalidTokenOrBeginner"];
+            500: components["responses"]["ServerError"];
+        };
+    };
+    deleteMixSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description A mix session id.
+                 * @example 9d8c7b6a-5f4e-4d3c-2b1a-0f9e8d7c6b5a
+                 */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["InvalidToken"];
+            404: components["responses"]["MixSessionNotFound"];
             500: components["responses"]["ServerError"];
         };
     };
@@ -1153,11 +1506,6 @@ export interface operations {
         };
         requestBody: {
             content: {
-                /**
-                 * @example {
-                 *       "smoothing": 0.7
-                 *     }
-                 */
                 "application/json": components["schemas"]["UserSettingsUpdate"];
             };
         };

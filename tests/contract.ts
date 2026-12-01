@@ -3,8 +3,9 @@
  *
  * expectContract(res) finds the operation for the request supertest sent, checks the status
  * is one the contract declares for it, and validates the body against that response's
- * schema. Every response it checks is recorded in `seen`, so a test can assert the whole
- * contract was exercised.
+ * schema. Properties marked `x-status: planned` may be missing, since the backend may not
+ * have built them yet. Every response it checks is recorded in `seen`, so a test can assert
+ * the whole contract was exercised.
  */
 import type { Response as SupertestResponse } from 'supertest';
 import { ajv, deref, findOperation, validatorFor } from '../contract/spec';
@@ -48,7 +49,8 @@ export function expectContract(res: SupertestResponse): void {
   if (!mediaType.endsWith('json') && !mediaType.startsWith('text/')) return; // binary, e.g. audio
 
   const body = mediaType.endsWith('json') ? res.body : res.text;
-  const validate = validatorFor(media.schema);
+  // The backend may not have built fields marked x-status: planned yet.
+  const validate = validatorFor(media.schema, { implementedOnly: true });
   if (!validate(body)) {
     throw new Error(
       `${op.method} ${op.path} ${res.status} body does not match the contract:\n` +

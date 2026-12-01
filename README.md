@@ -52,7 +52,7 @@ the file with `music-metadata`.
 | --- | --- |
 | `POST /tracks` (or `/tracks/upload`) | Multipart form: `file`, plus optional `title` and `artist`. Returns the new track (201). 400 for a wrong or unreadable file, 413 over 20MB |
 | `GET /tracks/:id` | One of your tracks or a starter track. 404 for anyone else's |
-| `DELETE /tracks/:id` | Deletes your track and its file (204). Starter tracks are 403. Mix sessions that used the track are deleted with it |
+| `DELETE /tracks/:id` | Deletes your track and its file (204). Starter tracks are 403. Journal entries that used the track are kept and show the title saved when the mix was logged (contract 2.0.0, planned) |
 
 All three need an `Authorization: Bearer <token>` header.
 
@@ -65,7 +65,7 @@ you use a different Postgres.
 | --- | --- |
 | `/login`, `/register` | Sign in or create an account. New accounts are Beginners unless registered as Experienced |
 | `/mix` | The DJ screen: two decks, the camera, gesture control and manual sliders |
-| `/library` | Upload MP3/WAV tracks and delete your own (with an inline confirmation; deleting a track also removes the journal entries that used it). Starter tracks are read-only |
+| `/library` | Upload MP3/WAV tracks and delete your own (with an inline confirmation). Journal entries that used a deleted track are kept (contract 2.0.0, planned). Starter tracks are read-only |
 | `/journal` | Your past mix sessions: both tracks, the effect and when it ran |
 | `/profile` | Your account details, and switching between Beginner and Experienced |
 
@@ -93,6 +93,9 @@ All of these except `/auth/register`, `/auth/login` and `/tracks/starter` need a
 | `POST /tracks`, `GET /tracks/:id`, `DELETE /tracks/:id` | See [Uploaded tracks](#uploaded-tracks) |
 | `GET /mix-sessions` | Your mix sessions, newest first |
 | `POST /mix-sessions` | Log a session: `trackAId`, `trackBId`, `effectUsed`, `startedAt`, `endedAt` |
+| `POST /tracks/recording` | Planned (2.0.0). Upload a mix session's recording with its `mixSessionId` |
+| `PATCH /tracks/:id` | Planned (2.0.0). Rename a track (`title`) or add it to or remove it from the library (`inLibrary`) |
+| `DELETE /mix-sessions/:id` | Planned (2.0.0). Delete a journal entry and its recording |
 | `GET /settings`, `PUT /settings` | Your saved effect and hand-tracking settings |
 
 ## Beginner vs Experienced
